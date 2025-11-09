@@ -1,0 +1,247 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Editor con Capas, Pinceles y Colores</title>
+  <style>
+    :root{--bg:#111;--panel:#222;--accent:#4caf50;--muted:#bbb}
+    html,body{height:100%;margin:0;font-family:Inter, system-ui, Arial, sans-serif;background:var(--bg);color:#eee}
+    .app{display:flex;height:100vh;gap:12px;padding:12px;box-sizing:border-box}
+    .sidebar{width:340px;background:var(--panel);padding:12px;border-radius:12px;box-shadow:0 6px 18px rgba(0,0,0,.6);display:flex;flex-direction:column;justify-content:space-between}
+    .canvas-wrap{flex:1;display:flex;align-items:center;justify-content:center;position:relative;overflow:hidden}
+    canvas{position:absolute;top:0;left:0;background:transparent;border-radius:8px;box-shadow:0 8px 30px rgba(0,0,0,.7);max-width:100%;max-height:100%}
+    label{display:block;margin:8px 0;font-size:13px;color:var(--muted)}
+    input[type=range]{width:100%}
+    .row{display:flex;gap:8px;align-items:center}
+    button,select{background:transparent;border:1px solid #333;color:#eee;padding:8px;border-radius:8px;cursor:pointer}
+    button.primary{background:var(--accent);color:#072; border:none}
+    .tools{display:flex;gap:8px;margin:8px 0;flex-wrap:wrap}
+    .small{padding:6px;font-size:13px}
+    footer{margin-top:12px;font-size:13px;color:var(--muted)}
+    .hint{font-size:12px;color:#aaa;margin-top:6px}
+    .color-palette{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
+    .color-swatch{width:22px;height:22px;border-radius:50%;cursor:pointer;border:2px solid #333}
+    .layer-list{display:flex;flex-direction:column;gap:6px;max-height:200px;overflow:auto;background:#111;padding:8px;border-radius:8px;margin-top:6px}
+    .layer-item{display:flex;justify-content:space-between;align-items:center;background:#1a1a1a;padding:6px;border-radius:6px;cursor:pointer}
+    .layer-item.active{border:1px solid var(--accent)}
+  </style>
+</head>
+<body>
+  <div class="app">
+    <div class="sidebar">
+      <div>
+        <h3>Editor con Capas y Pinceles</h3>
+        <p class="hint">Dibuja, importa imágenes, cambia colores y usa varios pinceles.</p>
+
+        <label>Herramienta</label>
+        <div class="tools">
+          <button id="tool-brush" class="small">Pincel</button>
+          <button id="tool-eraser" class="small">Borrador</button>
+          <button id="tool-move" class="small">Mover</button>
+        </div>
+
+        <label>Pincel</label>
+        <select id="brush-type">
+          <option value="normal">Normal</option>
+          <option value="blur">Difuminado</option>
+          <option value="spray">Spray</option>
+          <option value="calligraphy">Caligrafía</option>
+        </select>
+
+        <label>Tamaño</label>
+        <input id="size" type="range" min="1" max="80" value="8">
+
+        <label>Color actual</label>
+        <input id="color" type="color" value="#000000">
+
+        <div class="color-palette" id="palette"></div>
+        <button id="add-color" class="small">Agregar color</button>
+
+        <label>Capas</label>
+        <div class="layer-list" id="layers"></div>
+        <div class="row">
+          <button id="add-layer" class="small">Nueva capa</button>
+          <button id="delete-layer" class="small">Eliminar capa</button>
+        </div>
+
+        <label>Exportar</label>
+        <div class="row">
+          <button id="save-png" class="primary">Guardar PNG</button>
+        </div>
+      </div>
+      <footer>
+        Atajos: B = pincel, E = borrador, M = mover, Ctrl+Z = deshacer.
+      </footer>
+    </div>
+
+    <div class="canvas-wrap" id="canvas-container"></div>
+  </div>
+
+  <script>
+    const container = document.getElementById('canvas-container');
+    const colorInput = document.getElementById('color');
+    const palette = document.getElementById('palette');
+    const addColorBtn = document.getElementById('add-color');
+    const layersList = document.getElementById('layers');
+    const addLayerBtn = document.getElementById('add-layer');
+    const deleteLayerBtn = document.getElementById('delete-layer');
+    const savePng = document.getElementById('save-png');
+    const sizeInput = document.getElementById('size');
+    const brushType = document.getElementById('brush-type');
+
+    let brushColor = colorInput.value;
+    let brushSize = Number(sizeInput.value);
+    let tool = 'brush';
+    let type = brushType.value;
+
+    let layers = [];
+    let activeLayerIndex = 0;
+
+    function createCanvasLayer(){
+      const c = document.createElement('canvas');
+      c.width = 1200;
+      c.height = 800;
+      c.getContext('2d').fillStyle = 'transparent';
+      container.appendChild(c);
+      c.style.zIndex = layers.length;
+      return c;
+    }
+
+    function addLayer(name){
+      const layer = { name: name || `Capa ${layers.length+1}`, canvas: createCanvasLayer(), ctx: null };
+      layer.ctx = layer.canvas.getContext('2d');
+      layers.push(layer);
+      updateLayerList();
+      selectLayer(layers.length-1);
+    }
+
+    function updateLayerList(){
+      layersList.innerHTML = '';
+      layers.forEach((l,i)=>{
+        const item = document.createElement('div');
+        item.className = 'layer-item' + (i===activeLayerIndex?' active':'');
+        item.textContent = l.name;
+        item.onclick = ()=>selectLayer(i);
+        layersList.prepend(item);
+      });
+    }
+
+    function selectLayer(i){ activeLayerIndex = i; updateLayerList(); }
+
+    addLayerBtn.onclick = ()=>addLayer();
+    deleteLayerBtn.onclick = ()=>{
+      if(layers.length<=1) return alert('Debe haber al menos una capa.');
+      const toDelete = layers.splice(activeLayerIndex,1)[0];
+      container.removeChild(toDelete.canvas);
+      activeLayerIndex = Math.max(0, activeLayerIndex-1);
+      updateLayerList();
+    };
+
+    let drawing = false;
+    let last = {x:0,y:0};
+
+    function getPos(e){
+      const rect = layers[activeLayerIndex].canvas.getBoundingClientRect();
+      const clientX = e.touches?e.touches[0].clientX:e.clientX;
+      const clientY = e.touches?e.touches[0].clientY:e.clientY;
+      return { x:(clientX-rect.left)*(layers[activeLayerIndex].canvas.width/rect.width), y:(clientY-rect.top)*(layers[activeLayerIndex].canvas.height/rect.height) };
+    }
+
+    function startDraw(e){
+      drawing = true;
+      last = getPos(e);
+    }
+
+    function draw(e){
+      if(!drawing) return;
+      const ctx = layers[activeLayerIndex].ctx;
+      const p = getPos(e);
+      ctx.lineCap='round';
+      ctx.lineJoin='round';
+      ctx.lineWidth=brushSize;
+      if(tool==='eraser') ctx.globalCompositeOperation='destination-out';
+      else ctx.globalCompositeOperation='source-over';
+
+      if(tool==='brush'){
+        switch(type){
+          case 'normal':
+            ctx.strokeStyle=brushColor;
+            ctx.beginPath();ctx.moveTo(last.x,last.y);ctx.lineTo(p.x,p.y);ctx.stroke();ctx.closePath();
+            break;
+          case 'blur':
+            ctx.strokeStyle=brushColor+'33';
+            for(let i=0;i<3;i++){ctx.beginPath();ctx.moveTo(last.x+i*0.5,last.y+i*0.5);ctx.lineTo(p.x,p.y);ctx.stroke();ctx.closePath();}
+            break;
+          case 'spray':
+            for(let i=0;i<20;i++){
+              const r=brushSize*Math.random();
+              const ang=Math.random()*2*Math.PI;
+              const x=p.x+Math.cos(ang)*r;
+              const y=p.y+Math.sin(ang)*r;
+              ctx.fillStyle=brushColor;
+              ctx.fillRect(x,y,1,1);
+            }
+            break;
+          case 'calligraphy':
+            ctx.save();
+            ctx.translate(p.x,p.y);
+            ctx.rotate(-Math.PI/6);
+            ctx.fillStyle=brushColor;
+            ctx.fillRect(-brushSize/2,-brushSize/6,brushSize,brushSize/3);
+            ctx.restore();
+            break;
+        }
+      }
+      last=p;
+    }
+
+    function endDraw(){ drawing=false; layers[activeLayerIndex].ctx.closePath(); }
+
+    container.addEventListener('mousedown',startDraw);
+    container.addEventListener('mousemove',draw);
+    container.addEventListener('mouseup',endDraw);
+    container.addEventListener('mouseleave',endDraw);
+
+    window.addEventListener('keydown',e=>{
+      if(e.key==='b'||e.key==='B') tool='brush';
+      if(e.key==='e'||e.key==='E') tool='eraser';
+      if(e.key==='m'||e.key==='M') tool='move';
+      if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='z'){e.preventDefault();alert('Deshacer próximamente');}
+    });
+
+    let storedColors=['#000000','#ff0000','#00ff00','#0000ff','#ffff00'];
+    function renderPalette(){
+      palette.innerHTML='';
+      storedColors.forEach(col=>{
+        const sw=document.createElement('div');
+        sw.className='color-swatch';
+        sw.style.background=col;
+        sw.onclick=()=>{brushColor=col;colorInput.value=col;};
+        palette.appendChild(sw);
+      });
+    }
+    renderPalette();
+
+    addColorBtn.onclick=()=>{if(!storedColors.includes(colorInput.value)) storedColors.push(colorInput.value);renderPalette();};
+
+    sizeInput.oninput=()=>brushSize=Number(sizeInput.value);
+    colorInput.oninput=()=>brushColor=colorInput.value;
+    brushType.oninput=()=>type=brushType.value;
+
+    savePng.onclick=()=>{
+      const exportCanvas=document.createElement('canvas');
+      exportCanvas.width=1200;exportCanvas.height=800;
+      const exCtx=exportCanvas.getContext('2d');
+      exCtx.fillStyle='#fff';exCtx.fillRect(0,0,1200,800);
+      layers.forEach(l=>exCtx.drawImage(l.canvas,0,0));
+      const link=document.createElement('a');
+      link.download='imagen_con_pinceles.png';
+      link.href=exportCanvas.toDataURL('image/png');
+      link.click();
+    };
+
+    addLayer('Fondo');
+  </script>
+</body>
+</html>
